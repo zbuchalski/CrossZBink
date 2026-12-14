@@ -1,0 +1,1 @@
+7ce2bf9dc356d05fb11a3666619692697e1c9a22eda99e14bc9dd04be46d93a2  firmware.bin
