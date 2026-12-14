@@ -147,7 +147,7 @@ void SleepActivity::renderCustomSleepScreen() const {
   renderDefaultSleepScreen();
 }
 
-// Sleep screens paint with a single HALF refresh (stock parity): the OEM X4
+// The built-in sleep screen paints with a single HALF refresh: the OEM X4
 // firmware's only clean refresh in normal operation is the single-pass 0xD7
 // sequence, used once for the sleep image. It never runs the multi-flash GC
 // waveform (0xF7) that FULL_REFRESH selects (#2471's blinking complaint).
@@ -210,6 +210,14 @@ void SleepActivity::renderBitmapSleepScreen(const Bitmap& bitmap) const {
 
   LOG_DBG("SLP", "drawing to %d x %d", x, y);
   renderer.clearScreen();
+
+  if (gpio.deviceIsX4()) {
+    // Erase high-contrast UI remnants (notably the File Transfer URL) on
+    // the panel itself. This blocking white pass must precede drawBitmap:
+    // the grayscale waveform still needs its calibrated HALF base below.
+    LOG_INF("SLP", "X4: full white refresh before sleep bitmap");
+    renderer.displayBuffer(HalDisplay::FULL_REFRESH);
+  }
 
   const bool hasGreyscale = bitmap.hasGreyscale() &&
                             SETTINGS.sleepScreenCoverFilter == CrossPointSettings::SLEEP_SCREEN_COVER_FILTER::NO_FILTER;
