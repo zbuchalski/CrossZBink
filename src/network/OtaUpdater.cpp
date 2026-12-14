@@ -17,7 +17,7 @@
 #include <string>
 
 namespace {
-constexpr char latestReleaseUrl[] = "https://api.github.com/repos/Chuckthe5th/crossfade/releases/latest";
+constexpr char latestReleaseUrl[] = "https://api.github.com/repos/zbuchalski/CrossZBink/releases/latest";
 // Same directory every book cache already lives under -- guaranteed to exist (or cheaply
 // recreated by the mkdir below) rather than a new top-level convention.
 constexpr char kOtaStagingDir[] = "/.crosspoint";
