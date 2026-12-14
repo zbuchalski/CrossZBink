@@ -6,7 +6,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.repository == 'zbuchalski/CrossZBink' && github.event.created
+    if: github.repository == 'zbuchalski/CrossZBink' && github.event.before == '6ea4ae4c67938cef541885f75167986dc6006b89'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -18,9 +18,15 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api "repos/$GH_REPO/commits/v1.0.2" --jq .sha)" = '7fafafd03cf0f7d6808f27d5473e4eaafcbf2b02'
+          base='https://raw.githubusercontent.com/zbuchalski/CrossZBink/6ea4ae4c67938cef541885f75167986dc6006b89/x4-release'
           for file in firmware.bin SHA256SUMS.txt INSTALL.md RELEASE.md LICENSE NOTICE; do
-            gh api "repos/$GH_REPO/contents/x4-release/$file?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > "$file"
+            curl --fail --silent --show-error --retry 3 "$base/$file" --output "$file"
           done
           echo '7ce2bf9dc356d05fb11a3666619692697e1c9a22eda99e14bc9dd04be46d93a2  firmware.bin' | sha256sum --check
+          echo 'd29e43975e55c37879d708b7b095785fe0159f7844338f3b9f1ae373a7b914c5  SHA256SUMS.txt' | sha256sum --check
+          echo '11bae937a2e02108e8cafd8c79213596de760a79a132b9d61428906ddb939cb8  INSTALL.md' | sha256sum --check
+          echo '3de676bce21e4c12a3897270543f668bedfff5d29d91b398bc5ee59991544953  RELEASE.md' | sha256sum --check
+          echo '7212963b5b1b5ee34ca158163356beb1e6945dd2cc5d320f1fe7573c424ea640  LICENSE' | sha256sum --check
+          echo '4f3e2f97e7b2dcd8a28ea56fb3da0cad7de2ef4f847b0df8f854e4ba50c52d02  NOTICE' | sha256sum --check
           sha256sum --check SHA256SUMS.txt
           gh release create v1.0.2 --verify-tag --title "CrossZBink 1.0.2 for Xteink X4" --notes-file RELEASE.md firmware.bin SHA256SUMS.txt INSTALL.md LICENSE NOTICE
