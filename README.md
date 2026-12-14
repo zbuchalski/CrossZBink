@@ -2,6 +2,14 @@
 
 A personal port of [CrossFade 1.3.2](https://github.com/Chuckthe5th/crossfade/tree/v1.3.2) for the **Xteink X4**. I wanted to put down my BOOX, wake the X4 and keep reading the same paragraph without opening a sync menu.
 
+## Pobierz CrossZBink 1.0.2
+
+**[Gotowy firmware.bin](https://github.com/zbuchalski/CrossZBink/releases/download/v1.0.2/firmware.bin)** · [Instalacja bez kompilowania](INSTALL.md) · [Wydanie i suma SHA-256](https://github.com/zbuchalski/CrossZBink/releases/tag/v1.0.2)
+
+Tylko dla **Xteink X4 pierwszej generacji** z ESP32-C3, 16 MiB flash i zgodnym układem dwóch partycji aplikacji po 6,25 MiB. Wersję 1.0.2 sprawdzono na jednym takim X4. X3, X4 Pro, BOOX i inne modele są poza zakresem tego wydania.
+
+> **Przed aktualizacją** przeczytaj [instrukcję i ostrzeżenia](INSTALL.md). Zrób kopię pamięci flash i karty microSD. Projekt eksperymentalny, bez gwarancji. Instalacja na własne ryzyko może spowodować utratę danych lub unieruchomienie sprzętu. Plik zawiera tylko aplikację.
+
 ## Po co powstał ten port
 
 W domu czytam na **BOOX Note Air4 C** w KOReaderze. Poza domem zabieram kieszonkowego **Xteinka X4**. Zacząłem od jednego EPUB-a, tej samej wersji pliku na obu urządzeniach i wspólnego konta KoSync. Na obu ekranach wybrałem Literatę. Na małym ekranie mieści się jednak znacznie mniej tekstu, więc numer strony z BOOX-a niewiele mi mówi.
