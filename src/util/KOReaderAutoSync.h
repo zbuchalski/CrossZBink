@@ -26,12 +26,15 @@ namespace KOReaderAutoSync {
 // entirely unless APP_STATE.lastSleepFromReader is true.
 void pushOnSleep();
 
-// Call when a book is freshly opened from a browsing screen (Home/Covers/Titles) -- NOT on
-// boot-resume or quick-resume-from-sleep, where this would defeat the point of "quick." Pulls the
+// Called when opening from the library or waking with an open book. Pulls the
 // server's progress for epubPath and, if it's further than local, writes it into progress.bin
 // before the caller constructs the reader activity, so EpubReaderActivity's own
 // EpubReaderUtils::loadProgress() picks it up with no changes on its side. Only applies to EPUB
 // files (matching the manual sync feature's own scope); a no-op for any other extension.
 void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer);
+
+// One-shot, in-memory hint for the next reader instance, never sent to the server.
+std::string takeTextHint(const std::string& path, int spine, float& fraction);
+void rememberReceivedPage(const std::string& cachePath, int spine, int page);
 
 }  // namespace KOReaderAutoSync

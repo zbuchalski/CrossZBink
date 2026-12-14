@@ -18,6 +18,7 @@
 #include <builtinFonts/all.h>
 #include <esp_ota_ops.h>
 
+#include <algorithm>
 #include <cstring>
 
 #include "CrossPointSettings.h"
@@ -321,7 +322,7 @@ void setup() {
   halTiltSensor.begin();
   halClock.begin();
 
-  LOG_INF("MAIN", "Hardware detect: %s", gpio.deviceIsX3() ? "X3" : "X4");
+  LOG_INF("MAIN", "Hardware detect: %s, CrossFade " CROSSPOINT_VERSION, gpio.deviceIsX3() ? "X3" : "X4");
 
   // SD Card Initialization
   // We need 6 open files concurrently when parsing a new chapter
@@ -463,7 +464,11 @@ void setup() {
     APP_STATE.openEpubPath = "";
     APP_STATE.readerActivityLoadCount++;
     APP_STATE.saveToFile();
-    activityManager.goToReader(path, allowFastInitialReaderRefresh);
+    // Resuming an open book after sleep is also a device handoff. Reuse
+    // the library-open path, including the auto-sync gate and offline fallback.
+    // Silent restarts and crash recovery take the separate branches above.
+    LOG_INF("KOAuto", "Reader resume: checking progress");
+    activityManager.goToReader(path, allowFastInitialReaderRefresh, /*checkRemoteProgress=*/true);
   }
 
   if (resume == BootResume::Silent) {
@@ -541,8 +546,22 @@ void loop() {
         const uint32_t bufferSize = display.getBufferSize();
         logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
         uint8_t* buf = display.getFrameBuffer();
-        logSerial.write(buf, bufferSize);
+        // The 1 ms log timeout can truncate a 48 KB screenshot. Allow USB
+        // backpressure only during an explicit request and restore it here.
+#if LOG_SERIAL_HAS_TX_TIMEOUT
+        logSerial.setTxTimeoutMs(50);
+#endif
+        const auto start = millis();
+        size_t sent = 0;
+        while (sent < bufferSize && millis() - start < 2000) {
+          const size_t n = logSerial.write(buf + sent, std::min<size_t>(256, bufferSize - sent));
+          sent += n;
+          if (!n) delay(1);
+        }
         logSerial.printf("SCREENSHOT_END\n");
+#if LOG_SERIAL_HAS_TX_TIMEOUT
+        logSerial.setTxTimeoutMs(1);
+#endif
       }
     }
   }

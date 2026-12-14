@@ -203,6 +203,8 @@ class ParagraphStreamer final : public Print {
   int revVisChars = 0;
   size_t totalVisChars = 0;
   size_t targetVisChars = 0;
+  char hint[33] = {};
+  size_t hintLen = 0;
 
   // --- Legacy reverse mode (paragraph index only, no ancestry) ---
   int revParagraph = 0;
@@ -673,6 +675,10 @@ class ParagraphStreamer final : public Print {
         entityLen = 1;
       } else {
         const bool startsCodepoint = (c & 0xC0) != 0x80;
+        if (revDone && hintLen < sizeof(hint) - 1 &&
+            ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
+          hint[hintLen++] = static_cast<char>(c);
+        }
         if (startsCodepoint) onVisibleCodepoint();
       }
     }
@@ -692,6 +698,7 @@ class ParagraphStreamer final : public Print {
   bool found() const { return revDone || revPFound; }
   size_t getTotalVisChars() const { return totalVisChars; }
   size_t getTargetVisChars() const { return targetVisChars; }
+  const char* textHint() const { return hintLen >= 20 ? hint : ""; }
   float progress() const {
     return totalVisChars > 0 ? static_cast<float>(targetVisChars) / static_cast<float>(totalVisChars) : 0.0f;
   }
@@ -870,6 +877,9 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
       intra = s.progress();
       resolvedIntra = true;
       const int pAtMatch = s.getParagraphAtMatch();
+      if (koPos.xpath.find("/text()") != std::string::npos) {
+        strncpy(result.textHint, s.textHint(), sizeof(result.textHint) - 1);
+      }
       if (pAtMatch > 0) {
         result.paragraphIndex = static_cast<uint16_t>(pAtMatch);
         result.hasParagraphIndex = true;
@@ -909,6 +919,7 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
     intra = std::max(0.0f, std::min(1.0f, static_cast<float>(bytesIn) / static_cast<float>(spineSize)));
   }
 
+  result.chapterFraction = intra;
   result.pageNumber = std::max(
       0, std::min(static_cast<int>(intra * static_cast<float>(result.totalPages - 1) + 0.5f), result.totalPages - 1));
   LOG_DBG("PM", "<- Progress: %.2f%% %s -> spine=%d page=%d/%d", koPos.percentage * 100, koPos.xpath.c_str(),
@@ -966,28 +977,8 @@ CrossPointPosition ProgressMapper::toCrossPoint(const std::shared_ptr<Epub>& epu
     }
   }
 
-  // A one-page spine has no intra-chapter granularity: intra * (totalPages - 1) collapses to
-  // page 0 no matter what intra is (0 or 0.99, doesn't matter -- totalPages-1 == 0). That's
-  // silently indistinguishable from "no progress" whenever the source position is anywhere past
-  // this spine's very start -- e.g. one XHTML file whose embedded images/markup account for many
-  // percentage-points of book bytes but renders to a single page locally. There is no page
-  // granularity available to express "partway through" here, so any measurable byte progress
-  // beyond the spine's opening (intra > 0) is treated as "past it": land on the next spine's
-  // opening page instead of reporting the current one back -- a real forward jump beats an
-  // apply that visibly does nothing.
-  if (result.totalPages <= 1 && intra > 0.0f && result.spineIndex + 1 < spineCount) {
-    const int fromSpine = result.spineIndex;
-    result.spineIndex++;
-    result.pageNumber = 0;
-    result.hasParagraphIndex = false;
-    result.hasLiIndex = false;
-    result.xpathAnchorId[0] = '\0';
-    Section nextSection(epub, result.spineIndex, renderer);
-    result.totalPages = nextSection.getCachedPageCount().value_or(1);
-    LOG_DBG("PM", "Spine %d has only 1 page but intra=%.2f -- advancing to spine %d (page 0/%d)", fromSpine, intra,
-            result.spineIndex, result.totalPages);
-  }
-
+  // One page can also mean "not paginated yet". Keep the resolved chapter.
+  // The reader can use the actual layout to locate the target.
   return result;
 }
 

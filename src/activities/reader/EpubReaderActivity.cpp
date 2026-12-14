@@ -17,6 +17,8 @@
 #include <limits>
 
 #include "../../util/BookmarkFile.h"
+#include "../../util/KOReaderAutoSync.h"
+#include "SyncTextMatch.h"
 #include "BookStatsActivity.h"
 #include "BookmarkEntry.h"
 #include "CrossPointSettings.h"
@@ -200,6 +202,7 @@ void EpubReaderActivity::onEnter() {
   if (EpubReaderUtils::loadProgress(epub->getCachePath(), currentSpineIndex, nextPageNumber,
                                     cachedChapterTotalPageCount)) {
     cachedSpineIndex = currentSpineIndex;
+    syncTextHint = KOReaderAutoSync::takeTextHint(epub->getPath(), currentSpineIndex, syncFraction);
     LOG_DBG("ERS", "Loaded cache: %d, %d", currentSpineIndex, nextPageNumber);
   }
   // We may want a better condition to detect if we are opening for the first time.
@@ -1266,7 +1269,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       // page count). Anchor jumps (TOC / chapter select / footnotes) resolve incrementally below --
       // the anchor is recorded as its page is laid out, so a chapter-top anchor lands on page 0
       // without indexing the whole chapter.
-      const bool needsFullBuild = pendingPercentJump;
+      const bool needsFullBuild = pendingPercentJump || syncFraction >= 0;
       if (needsFullBuild) {
         GUI.drawPopup(renderer, tr(STR_INDEXING));
         // The popup's own refresh is a plain FAST, so force the page that replaces it onto the HALF
@@ -1409,6 +1412,22 @@ void EpubReaderActivity::render(RenderLock&& lock) {
       }
       section->currentPage = newPage;
       pendingPercentJump = false;
+    }
+    if (syncFraction >= 0) {
+      if (currentSpineIndex == cachedSpineIndex && section->pageCount > 0) {
+        const int estimate = std::clamp(static_cast<int>(syncFraction * section->pageCount), 0,
+                                        static_cast<int>(section->pageCount) - 1);
+        const int fallback = cacheComplete ? section->currentPage : estimate;
+        section->currentPage = syncTextPage(syncTextHint, estimate, section->pageCount, fallback, [this](int i) {
+          section->currentPage = i;
+          return section->getTextFromSectionFile();
+        });
+        LOG_INF("KOAuto", "Reader position: estimated page %d, selected page %d", estimate + 1, section->currentPage + 1);
+        KOReaderAutoSync::rememberReceivedPage(epub->getCachePath(), currentSpineIndex, section->currentPage);
+        cachedChapterTotalPageCount = 0;
+      }
+      syncTextHint.clear();
+      syncFraction = -1;
     }
   }
 

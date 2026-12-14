@@ -22,6 +22,12 @@
 namespace KOReaderAutoSync {
 
 namespace {
+std::string pendingPath, pendingText;
+int pendingSpine = -1;
+float pendingFraction = 0;
+std::string receivedCache;
+int receivedSpine = -1;
+int receivedPage = -1;
 
 // Direct connect to the last-known network, no scan -- a scan alone can cost several seconds,
 // which this path can't afford. Bounded and abortable so a sleep transition or a book-open can
@@ -89,6 +95,12 @@ std::string computeDocumentHash(const std::string& path) {
 
 }  // namespace
 
+void rememberReceivedPage(const std::string& cachePath, int spine, int page) {
+  receivedCache = cachePath;
+  receivedSpine = spine;
+  receivedPage = page;
+}
+
 void pushOnSleep() {
   if (!KOREADER_STORE.getAutoSyncEnabled()) {
     LOG_DBG("KOAuto", "Push: gated out -- auto-sync disabled in settings");
@@ -107,6 +119,18 @@ void pushOnSleep() {
     LOG_DBG("KOAuto", "Push: gated out -- %zu saved WiFi network(s), KOReader credentials %s",
             WIFI_STORE.getCredentialCount(), KOREADER_STORE.hasCredentials() ? "present" : "MISSING");
     return;
+  }
+
+  // Don't echo a freshly downloaded location back as new reading progress
+  // merely because the local page boundary rounded forward.
+  if (!receivedCache.empty()) {
+    const Epub book(epubPath, "/.crosspoint");
+    int spine = 0, page = 0, count = 0;
+    if (book.getCachePath() == receivedCache &&
+        EpubReaderUtils::loadProgress(receivedCache, spine, page, count) &&
+        spine == receivedSpine && page == receivedPage) {
+      return;
+    }
   }
 
   // Logged unconditionally, before any network attempt: this is the value most likely to explain
@@ -196,7 +220,21 @@ void pushOnSleep() {
   disconnectWifi();
 }
 
+std::string takeTextHint(const std::string& path, int spine, float& fraction) {
+  std::string hint;
+  if (path == pendingPath && spine == pendingSpine) {
+    fraction = pendingFraction;
+    hint.swap(pendingText);
+  }
+  pendingPath.clear();
+  pendingText.clear();
+  return hint;
+}
+
 void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer) {
+  pendingText.clear();
+  pendingPath.clear();
+  receivedCache.clear();
   if (!KOREADER_STORE.getAutoSyncEnabled()) {
     LOG_DBG("KOAuto", "Pull: gated out -- auto-sync disabled in settings");
     return;
@@ -233,6 +271,7 @@ void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer) {
   KOReaderProgress remote;
   const auto getResult = KOReaderSyncClient::getProgress(hash, remote, userRequestedAbort);
   disconnectWifi();  // one request either way; done with the radio regardless of outcome
+  LOG_INF("KOAuto", "Pull HTTP %d", KOReaderSyncClient::lastHttpCode);
   LOG_DBG("KOAuto", "Pull: remote fetch -> %s (http=%d)", KOReaderSyncClient::errorString(getResult),
           KOReaderSyncClient::lastHttpCode);
 
@@ -295,6 +334,13 @@ void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer) {
   if (!EpubReaderUtils::saveProgress(*epub, mapped->spineIndex, mapped->pageNumber, mapped->totalPages)) {
     LOG_ERR("KOAuto", "Pull: found further remote progress but failed to save it locally");
     return;
+  }
+  rememberReceivedPage(epub->getCachePath(), mapped->spineIndex, mapped->pageNumber);
+  if (mapped->textHint[0] || (mapped->totalPages <= 1 && mapped->chapterFraction > 0.0f)) {
+    pendingPath = epubPath;
+    pendingSpine = mapped->spineIndex;
+    pendingText = mapped->textHint;
+    pendingFraction = mapped->chapterFraction;
   }
   LOG_DBG("KOAuto", "Pull: applied remote position (local was %.4f, remote %.4f) -> spine=%d page=%d/%d",
           localPercentage, remote.percentage, mapped->spineIndex, mapped->pageNumber, mapped->totalPages);
