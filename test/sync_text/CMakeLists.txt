@@ -1,3 +1,3 @@
-add_executable(SyncTextTest SyncTextTest.cpp)
+add_executable(SyncTextTest SyncTextTest.cpp SyncFractionTest.cpp)
 target_link_libraries(SyncTextTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(SyncTextTest)

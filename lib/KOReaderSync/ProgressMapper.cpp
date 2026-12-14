@@ -10,6 +10,7 @@
 #include "ChapterXPathResolver.h"
 #include "Epub/Section.h"
 #include "Epub/htmlEntities.h"
+#include "SyncFraction.h"
 #include "Utf8.h"
 
 namespace {
@@ -713,8 +714,7 @@ bool streamSpine(const std::shared_ptr<Epub>& epub, int spineIndex, ParagraphStr
 SavedProgressPosition ProgressMapper::toSavedProgress(const std::shared_ptr<Epub>& epub,
                                                       const CrossPointPosition& pos) {
   SavedProgressPosition result;
-  float intra =
-      (pos.totalPages > 1) ? static_cast<float>(pos.pageNumber) / static_cast<float>(pos.totalPages - 1) : 0.0f;
+  const float intra = syncChapterFraction(pos.pageNumber, pos.totalPages);
   result.percentage = epub->calculateProgress(pos.spineIndex, intra);
   if (pos.hasParagraphIndex && pos.paragraphIndex > 0) {
     result.xpath = ChapterXPathResolver::findXPathForParagraph(epub, pos.spineIndex, pos.paragraphIndex);

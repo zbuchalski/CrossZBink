@@ -16,6 +16,8 @@
 #include "KOReaderDocumentId.h"
 #include "KOReaderSyncClient.h"
 #include "ProgressMapper.h"
+#include "RecentBooksStore.h"
+#include "SyncFraction.h"
 #include "WifiCredentialStore.h"
 #include "activities/reader/EpubReaderUtils.h"
 
@@ -33,16 +35,53 @@ int receivedPage = -1;
 // which this path can't afford. Bounded and abortable so a sleep transition or a book-open can
 // never be stuck waiting on a network that isn't there.
 constexpr unsigned long WIFI_CONNECT_TIMEOUT_MS = 3500;
+// On sleep the display has already refreshed. Allow extra time for DHCP here only.
+constexpr unsigned long SLEEP_CONNECT_TIMEOUT_MS = 7000;
+bool cancelled = false;
+
+// Keep the outcome across deep sleep without writing to the card or storing any identifiers.
+enum class Push { Unknown, Disabled, OutsideReader, NoBook, NoConfig, Unchanged, NoHash, Wifi, Cancelled,
+                  Fetch, Cache, NoProgress, NotAhead, Upload, Sent };
+RTC_DATA_ATTR Push lastPush = Push::Unknown;
+RTC_DATA_ATTR int lastHttp = 0;
+
+const char* reason(Push code) {
+  switch (code) {
+    case Push::Disabled: return "disabled";
+    case Push::OutsideReader: return "outside_reader";
+    case Push::NoBook: return "no_epub";
+    case Push::NoConfig: return "no_config";
+    case Push::Unchanged: return "received_page";
+    case Push::NoHash: return "no_hash";
+    case Push::Wifi: return "wifi_timeout";
+    case Push::Cancelled: return "cancelled";
+    case Push::Fetch: return "fetch_failed";
+    case Push::Cache: return "cache_failed";
+    case Push::NoProgress: return "no_progress";
+    case Push::NotAhead: return "not_ahead";
+    case Push::Upload: return "upload_failed";
+    case Push::Sent: return "sent";
+    default: return "unknown";
+  }
+}
+
+void finishPush(Push code, int http = 0) {
+  lastPush = code;
+  lastHttp = http;
+  LOG_INF("KOAuto", "Push result=%s http=%d", reason(code), http);
+}
 
 bool userRequestedAbort() {
   gpio.update();
-  return gpio.wasAnyPressed();
+  if (gpio.wasAnyPressed()) cancelled = true;
+  return cancelled;
 }
 
 // Returns true once actually connected. Callers only reach here after confirming a saved
 // credential exists, so a false return here always means "attempted and failed/timed out/aborted"
 // -- never "never tried."
-bool connectToSavedWifi() {
+bool connectToSavedWifi(unsigned long timeout = WIFI_CONNECT_TIMEOUT_MS) {
+  cancelled = false;
   if (WIFI_STORE.getCredentialCount() == 0) return false;
 
   std::optional<WifiCredential> cred;
@@ -62,9 +101,9 @@ bool connectToSavedWifi() {
     WiFi.begin(cred->ssid.c_str(), cred->password.c_str());
   }
 
-  const unsigned long deadline = millis() + WIFI_CONNECT_TIMEOUT_MS;
+  const unsigned long started = millis();
   while (WiFi.status() != WL_CONNECTED) {
-    if (millis() >= deadline || userRequestedAbort()) {
+    if (millis() - started >= timeout || userRequestedAbort()) {
       LOG_DBG("KOAuto", "WiFi connect timed out or aborted");
       return false;
     }
@@ -101,24 +140,40 @@ void rememberReceivedPage(const std::string& cachePath, int spine, int page) {
   receivedPage = page;
 }
 
+void printStatus() {
+  const auto& books = RECENT_BOOKS.getBooks();
+  const auto& path = APP_STATE.openEpubPath.empty() && !books.empty() ? books.front().path : APP_STATE.openEpubPath;
+  int spine = -1, page = -1, count = 0;
+  if (FsHelpers::hasEpubExtension(path)) {
+    const Epub book(path, "/.crosspoint");
+    EpubReaderUtils::loadProgress(book.getCachePath(), spine, page, count);
+  }
+  LOG_INF("KOAuto", "Sync config auto=%d wifi=%d account=%d binary=%d name=%s",
+          KOREADER_STORE.getAutoSyncEnabled(), WIFI_STORE.getCredentialCount() > 0, KOREADER_STORE.hasCredentials(),
+          KOREADER_STORE.getMatchMethod() != DocumentMatchMethod::FILENAME,
+          SETTINGS.getEffectiveDeviceName() == "CrossZBink X4" ? "CrossZBink_X4" : "other");
+  LOG_INF("KOAuto", "Sync local spine=%d page=%d count=%d last=%s http=%d", spine, page, count, reason(lastPush),
+          lastHttp);
+}
+
 void pushOnSleep() {
   if (!KOREADER_STORE.getAutoSyncEnabled()) {
     LOG_DBG("KOAuto", "Push: gated out -- auto-sync disabled in settings");
-    return;
+    return finishPush(Push::Disabled);
   }
   if (!APP_STATE.lastSleepFromReader) {
     LOG_DBG("KOAuto", "Push: gated out -- last sleep wasn't from the reader");
-    return;
+    return finishPush(Push::OutsideReader);
   }
   const std::string& epubPath = APP_STATE.openEpubPath;
   if (epubPath.empty() || !FsHelpers::hasEpubExtension(epubPath)) {
     LOG_DBG("KOAuto", "Push: gated out -- no open EPUB (path='%s')", epubPath.c_str());
-    return;
+    return finishPush(Push::NoBook);
   }
   if (WIFI_STORE.getCredentialCount() == 0 || !KOREADER_STORE.hasCredentials()) {
     LOG_DBG("KOAuto", "Push: gated out -- %zu saved WiFi network(s), KOReader credentials %s",
             WIFI_STORE.getCredentialCount(), KOREADER_STORE.hasCredentials() ? "present" : "MISSING");
-    return;
+    return finishPush(Push::NoConfig);
   }
 
   // Don't echo a freshly downloaded location back as new reading progress
@@ -129,7 +184,7 @@ void pushOnSleep() {
     if (book.getCachePath() == receivedCache &&
         EpubReaderUtils::loadProgress(receivedCache, spine, page, count) &&
         spine == receivedSpine && page == receivedPage) {
-      return;
+      return finishPush(Push::Unchanged);
     }
   }
 
@@ -144,23 +199,23 @@ void pushOnSleep() {
           hash.empty() ? "(empty)" : hash.c_str());
   if (hash.empty()) {
     LOG_DBG("KOAuto", "Push: gated out -- empty document hash");
-    return;
+    return finishPush(Push::NoHash);
   }
 
-  if (!connectToSavedWifi()) {
+  if (!connectToSavedWifi(SLEEP_CONNECT_TIMEOUT_MS)) {
     LOG_DBG("KOAuto", "Push: WiFi connect failed or timed out, giving up");
-    return;
+    return finishPush(cancelled ? Push::Cancelled : Push::Wifi);
   }
   LOG_DBG("KOAuto", "Push: WiFi connected (%s)", WiFi.SSID().c_str());
 
-  KOReaderProgress remote;
+  KOReaderProgress remote{};
   const auto getResult = KOReaderSyncClient::getProgress(hash, remote, userRequestedAbort);
   LOG_DBG("KOAuto", "Push: remote fetch -> %s (http=%d)", KOReaderSyncClient::errorString(getResult),
           KOReaderSyncClient::lastHttpCode);
   if (getResult != KOReaderSyncClient::OK && getResult != KOReaderSyncClient::NOT_FOUND) {
     LOG_DBG("KOAuto", "Push: remote fetch failed (%d), giving up", getResult);
     disconnectWifi();
-    return;
+    return finishPush(cancelled ? Push::Cancelled : Push::Fetch, KOReaderSyncClient::lastHttpCode);
   }
 
   // The book was just being read, so it was already fully loaded this session -- buildIfMissing
@@ -170,17 +225,17 @@ void pushOnSleep() {
   if (!loadEpubForSync(*epub, /*buildIfMissing=*/false)) {
     LOG_DBG("KOAuto", "Push: could not load epub from cache, skipping");
     disconnectWifi();
-    return;
+    return finishPush(Push::Cache);
   }
 
   int spineIndex = 0;
   int pageNumber = 0;
   int pageCount = 0;
   const bool hadLocal = EpubReaderUtils::loadProgress(epub->getCachePath(), spineIndex, pageNumber, pageCount);
-  const float chapterProgress = (hadLocal && pageCount > 0) ? static_cast<float>(pageNumber) / pageCount : 0.0f;
+  const float chapterProgress = syncChapterFraction(pageNumber, pageCount);
   const float localPercentage = hadLocal ? epub->calculateProgress(spineIndex, chapterProgress) : 0.0f;
 
-  LOG_DBG("KOAuto", "Push: local=%.4f%% (hadLocal=%d spine=%d page=%d/%d) remote=%s%.4f%%", localPercentage * 100,
+  LOG_INF("KOAuto", "Push: local=%.4f%% (hadLocal=%d spine=%d page=%d/%d) remote=%s%.4f%%", localPercentage * 100,
           hadLocal, spineIndex, pageNumber, pageCount,
           getResult == KOReaderSyncClient::NOT_FOUND ? "none-found " : "", remote.percentage * 100);
 
@@ -190,12 +245,12 @@ void pushOnSleep() {
     LOG_DBG("KOAuto", "Push: remote (%.4f) already >= local (%.4f), nothing to do", remote.percentage,
             localPercentage);
     disconnectWifi();
-    return;
+    return finishPush(Push::NotAhead, KOReaderSyncClient::lastHttpCode);
   }
   if (!hadLocal) {
     LOG_DBG("KOAuto", "Push: no local progress saved yet, nothing to push");
     disconnectWifi();
-    return;
+    return finishPush(Push::NoProgress);
   }
   LOG_DBG("KOAuto", "Push: local is ahead, uploading");
 
@@ -215,6 +270,8 @@ void pushOnSleep() {
           toPush.device.c_str(), toPush.percentage, toPush.progress.c_str());
 
   const auto putResult = KOReaderSyncClient::updateProgress(toPush, userRequestedAbort);
+  finishPush(putResult == KOReaderSyncClient::OK ? Push::Sent : (cancelled ? Push::Cancelled : Push::Upload),
+             KOReaderSyncClient::lastHttpCode);
   LOG_DBG("KOAuto", "Push result: %s (http=%d, local=%.4f)", KOReaderSyncClient::errorString(putResult),
           KOReaderSyncClient::lastHttpCode, localPercentage);
   disconnectWifi();
@@ -268,7 +325,7 @@ void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer) {
   }
   LOG_DBG("KOAuto", "Pull: WiFi connected (%s)", WiFi.SSID().c_str());
 
-  KOReaderProgress remote;
+  KOReaderProgress remote{};
   const auto getResult = KOReaderSyncClient::getProgress(hash, remote, userRequestedAbort);
   disconnectWifi();  // one request either way; done with the radio regardless of outcome
   LOG_INF("KOAuto", "Pull HTTP %d", KOReaderSyncClient::lastHttpCode);
@@ -297,9 +354,10 @@ void pullFurthestOnOpen(const std::string& epubPath, GfxRenderer& renderer) {
   int pageNumber = 0;
   int pageCount = 0;
   const bool hadLocal = EpubReaderUtils::loadProgress(epub->getCachePath(), spineIndex, pageNumber, pageCount);
-  const float chapterProgress = (hadLocal && pageCount > 0) ? static_cast<float>(pageNumber) / pageCount : 0.0f;
+  const float chapterProgress = syncChapterFraction(pageNumber, pageCount);
   const float localPercentage = hadLocal ? epub->calculateProgress(spineIndex, chapterProgress) : 0.0f;
 
+  LOG_INF("KOAuto", "Pull compare local=%.5f remote=%.5f", localPercentage, remote.percentage);
   LOG_DBG("KOAuto", "Pull: remote=%.4f%% (device=%s has_rich_position=%d) local=%.4f%% (hadLocal=%d spine=%d page=%d/%d)",
           remote.percentage * 100, remote.device.c_str(), remote.position.has_value(), localPercentage * 100, hadLocal,
           spineIndex, pageNumber, pageCount);

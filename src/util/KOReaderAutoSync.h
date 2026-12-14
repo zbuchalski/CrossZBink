@@ -26,6 +26,9 @@ namespace KOReaderAutoSync {
 // entirely unless APP_STATE.lastSleepFromReader is true.
 void pushOnSleep();
 
+// Read-only USB diagnostics. No network request, account, path or document identifier.
+void printStatus();
+
 // Called when opening from the library or waking with an open book. Pulls the
 // server's progress for epubPath and, if it's further than local, writes it into progress.bin
 // before the caller constructs the reader activity, so EpubReaderActivity's own

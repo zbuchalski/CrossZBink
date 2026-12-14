@@ -23,6 +23,16 @@ Chciałem zostawić książkę otwartą. W CrossFade sprawdzenie postępu przy o
 
 **Ograniczenie:** X4 preferuje większy procent. Świadome cofnięcie się może się nie przenieść. W moim testowym EPUB-ie czytniki liczyły procent inaczej. Na BOOX-ie korzystam też z lokalnej poprawki KOReadera, która dla tego wydania przelicza postęp według rozmiaru rozdziałów i wysyła go po przerwie w czytaniu. Repozytorium zawiera firmware X4. Samo jego wgranie nie zmienia zachowania KOReadera.
 
+## Jak sprawdzić wysyłkę w 1.0.2
+
+Nazwa urządzenia trafia do KoSync wraz z wysyłanym postępem. Samo otwarcie książki pobiera stan z serwera. Po uśpieniu X4 wyświetla wygaszacz i dopiero wtedy łączy się z Wi-Fi. Na połączenie ma do 7 sekund, a wymiana danych z serwerem zajmuje dodatkowy czas. X4 porównuje pozycje i wysyła postęp według tej samej skali. Ustawiona własna nazwa ma pierwszeństwo, z wyjątkiem dawnej domyślnej nazwy `CrossFade X4`, którą port zastępuje przy wysyłce nazwą `CrossZBink X4`.
+
+Na wybudzonym czytniku w terminalu szeregowym USB (115200, koniec linii LF) wyślij `CMD:SYNCSTATUS`. Polecenie odczytuje stan konfiguracji i lokalną pozycję w otwartej lub ostatniej książce. Nie uruchamia synchronizacji. Pola `spine` i `page` liczą od zera. Wartość `last` dotyczy ostatniego usypiania urządzenia i może pochodzić z innej książki. Wynik pozostaje w pamięci RTC przez głęboki sen. Po restarcie może wrócić do `unknown`.
+
+- `sent` oznacza przyjęcie wysyłki przez serwer. Odbiór na drugim urządzeniu odbywa się osobno.
+- `received_page` oznacza, że X4 nadal pokazuje stronę pobraną z serwera. Przy `not_ahead` serwer ma równie daleki lub dalszy zapis.
+- `wifi_timeout`, `cancelled`, `fetch_failed` i `upload_failed` wskazują odpowiednio na problem z połączeniem Wi-Fi, przerwanie przyciskiem, nieudany odczyt lub nieudaną wysyłkę. Pole `http` podaje kod odpowiedzi, jeśli był dostępny.
+
 ## Kompilacja i testy
 
 Port rozwijam na X4. Przed instalacją sprawdź model i możliwość odzyskania urządzenia przez USB. Zachowaj pełną kopię pamięci flash i osobną kopię karty microSD. Projekt jest eksperymentalny. Wgranie niewłaściwego obrazu może uniemożliwić uruchomienie czytnika.

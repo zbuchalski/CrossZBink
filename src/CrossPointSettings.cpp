@@ -98,6 +98,9 @@ bool CrossPointSettings::isValidDeviceName(const std::string& name) {
 std::string CrossPointSettings::getDefaultDeviceName() { return gpio.deviceIsX3() ? "CrossZBink X3" : "CrossZBink X4"; }
 
 std::string CrossPointSettings::getEffectiveDeviceName() const {
+  // Older profiles may store the previous firmware's default explicitly.
+  // Leave the SD setting intact for rollback and preserve custom names.
+  if (!gpio.deviceIsX3() && strcmp(deviceName, "CrossFade X4") == 0) return getDefaultDeviceName();
   return isValidDeviceName(deviceName) ? deviceName : getDefaultDeviceName();
 }
 
