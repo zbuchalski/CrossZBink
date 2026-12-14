@@ -1,3 +1,7 @@
+CrossZBink
+Derived from CrossFade v1.3.2 (Chuckthe5th/crossfade, da3bf10).
+Changes include resume sync, text matching, reading layout defaults and X4 sleep refresh.
+
 CrossFade
 Copyright (c) 2026 Chuckthe5th
 
